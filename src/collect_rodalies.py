@@ -12,7 +12,6 @@ import requests
 
 FEEDS = {
     "trip_updates": "https://gtfsrt.renfe.com/trip_updates.json",        # Rodalies/Cercanías: retards i cancel·lacions per tren
-    "trip_updates_LD": "https://gtfsrt.renfe.com/trip_updates_LD.json",  # Mitja i llarga distància
     "alerts": "https://gtfsrt.renfe.com/alerts.json",                    # Avisos d'incidències
 }
 
