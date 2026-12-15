@@ -1,0 +1,30 @@
+name: Recollir Rodalies
+on:
+  schedule:
+    - cron: "*/5 * * * *"   # cada 5 min: el mínim de GitHub (a la pràctica, a vegades s'endarrereix)
+  workflow_dispatch:         # botó "Run workflow" per executar-lo a mà
+permissions:
+  contents: write
+concurrency: desar-dades     # mai dues execucions alhora escrivint al repo
+jobs:
+  recollir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: src   # no baixem les dades antigues: així no s'alenteix amb els mesos
+          filter: blob:none
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      - run: python src/collect_rodalies.py
+      - name: Desar dades
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add --sparse data/rodalies
+          git commit -m "Rodalies $(date -u +%Y-%m-%dT%H:%M)" || exit 0
+          for i in 1 2 3; do git pull --rebase && git push && exit 0; sleep 5; done
+          exit 1
