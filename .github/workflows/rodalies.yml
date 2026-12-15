@@ -1,30 +1,52 @@
 name: Recollir Rodalies
+# PER QUÈ AQUEST DISSENY: el "cron" de GitHub no és fiable. L'AMBici estava
+# programat cada 5 min i només s'executava 1-3 cops al dia. Per això aquí una
+# sola execució dura ~5 h 40 min i fa una captura cada 5 min. Quan acaba,
+# es torna a llançar ella mateixa. El "schedule" només fa de xarxa de seguretat
+# per si la cadena es trenca.
 on:
   schedule:
-    - cron: "*/5 * * * *"   # cada 5 min: el mínim de GitHub (a la pràctica, a vegades s'endarrereix)
-  workflow_dispatch:         # botó "Run workflow" per executar-lo a mà
+    - cron: "7 */2 * * *"
+  workflow_dispatch:         # botó "Run workflow" per engegar-lo a mà
 permissions:
-  contents: write
-concurrency: desar-dades     # mai dues execucions alhora escrivint al repo
+  contents: write            # per fer commit de les dades
+  actions: write             # per tornar-se a llançar
+concurrency:
+  group: rodalies            # mai dues execucions alhora
+  cancel-in-progress: false
 jobs:
   recollir:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 355     # límit de GitHub: 360 min per execució
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: src   # no baixem les dades antigues: així no s'alenteix amb els mesos
+          sparse-checkout: src   # no baixem les dades antigues
           filter: blob:none
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install requests
-      - run: python src/collect_rodalies.py
-      - name: Desar dades
+      - name: Capturar cada 5 min durant ~5 h 40 min
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add --sparse data/rodalies
-          git commit -m "Rodalies $(date -u +%Y-%m-%dT%H:%M)" || exit 0
-          for i in 1 2 3; do git pull --rebase && git push && exit 0; sleep 5; done
-          exit 1
+          desar() {
+            git add --sparse data/rodalies
+            git commit -q -m "Rodalies $(date -u +%Y-%m-%dT%H:%M)" || return 0
+            for i in 1 2 3; do git pull -q --rebase && git push -q && return 0; sleep 10; done
+          }
+          fi=$((SECONDS + 20400))
+          n=0
+          while [ $SECONDS -lt $fi ]; do
+            python src/collect_rodalies.py || echo "captura fallida, continuo"
+            n=$((n + 1))
+            if [ $((n % 6)) -eq 0 ]; then desar; fi   # commit cada ~30 min
+            sleep $((300 - $(date +%s) % 300))         # espera fins al proper múltiple de 5 min
+          done
+          desar
+      - name: Tornar-se a llançar
+        if: success() || failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run rodalies.yml --ref main --repo ${{ github.repository }}
