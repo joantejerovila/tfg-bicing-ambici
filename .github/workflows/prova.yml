@@ -1,0 +1,28 @@
+name: Prova de fonts (temporal)
+on:
+  push:
+    branches: [prova-fonts]
+permissions:
+  contents: read
+jobs:
+  prova:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |     # comentari
+            src
+            data/horari_girona
+          filter: blob:none
+      - run: pip install -q requests
+      - run: |
+          echo "=== prova"; find data; time python src/collect_rodalies.py; time timeout 200 python src/collect_horari_girona.py; time python src/collect_horari_girona.py; ls -lR data; git add --sparse data/rodalies; git add --sparse data/horari_girona; git status -s
+          python - <<'P'
+          import zipfile,glob
+          a,b=(lambda L:(L[0],L[-1]))(sorted(glob.glob('data/horari_girona/*.zip')))
+          A,B=zipfile.ZipFile(a),zipfile.ZipFile(b)
+          for n in B.namelist():
+              x,y=(set(z.read(n).decode().splitlines()) if n in z.namelist() else set() for z in (A,B));print(n,len(x),len(y),'noves',len(y-x),'tretes',len(x-y),sorted(y-x)[:3])
+          print('fi calendari',max(l.split(',')[-1] for l in B.read('calendar.txt').decode().splitlines()[1:]))
+          P
