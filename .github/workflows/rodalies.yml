@@ -30,7 +30,9 @@ jobs:
         run: gh workflow run rodalies.yml --ref main --repo ${{ github.repository }}
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: src   # no baixem les dades antigues
+          sparse-checkout: |     # no baixem les dades antigues, només l'horari de Girona per comparar
+            src
+            data/horari_girona
           filter: blob:none
       - uses: actions/setup-python@v5
         with:
@@ -42,6 +44,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           desar() {
             git add --sparse data/rodalies || true
+            if [ -d data/horari_girona ]; then git add --sparse data/horari_girona || true; fi
             git commit -q -m "Rodalies $(date -u +%Y-%m-%dT%H:%M)" || true   # si no hi ha res de nou, igualment pugem el que quedi pendent
             for i in 1 2 3; do
               git pull -q --rebase && git push -q && return 0
@@ -56,6 +59,8 @@ jobs:
           while [ $SECONDS -lt $fi ]; do
             python src/collect_rodalies.py || echo "captura fallida, continuo"
             n=$((n + 1))
+            # Un cop per torn, després de la primera captura: horari de la RG1/R11, si ha canviat
+            if [ $n -eq 1 ]; then timeout 200 python src/collect_horari_girona.py || echo "::warning::no s'ha pogut comprovar l'horari"; fi
             if [ $((n % 6)) -eq 0 ]; then desar; fi   # commit cada ~30 min
             sleep $((300 - $(date +%s) % 300))         # espera fins al proper múltiple de 5 min
           done
