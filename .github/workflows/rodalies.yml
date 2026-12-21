@@ -2,8 +2,11 @@ name: Recollir Rodalies
 # PER QUÈ AQUEST DISSENY: el "cron" de GitHub no és fiable. L'AMBici estava
 # programat cada 5 min i només s'executava 1-3 cops al dia. Per això aquí una
 # sola execució dura ~5 h 40 min i fa una captura cada 5 min. Quan acaba,
-# es torna a llançar ella mateixa. El "schedule" només fa de xarxa de seguretat
-# per si la cadena es trenca.
+# en comença una altra. Cada execució deixa la següent a la cua NOMÉS COMENÇAR:
+# així, si la màquina de GitHub cau a mitges, el relleu ja espera i entra sol.
+# El "schedule" només fa de xarxa de seguretat per si la cadena es trenca.
+# PER ATURAR-HO: Actions → Recollir Rodalies → "···" → Disable workflow, i després
+# cancel·lar l'execució en marxa.
 on:
   schedule:
     - cron: "7 */2 * * *"
@@ -19,6 +22,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 355     # límit de GitHub: 360 min per execució
     steps:
+      - name: Deixar el relleu a la cua
+        id: relleu
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run rodalies.yml --ref main --repo ${{ github.repository }}
       - uses: actions/checkout@v4
         with:
           sparse-checkout: src   # no baixem les dades antigues
@@ -32,9 +41,15 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           desar() {
-            git add --sparse data/rodalies
-            git commit -q -m "Rodalies $(date -u +%Y-%m-%dT%H:%M)" || return 0
-            for i in 1 2 3; do git pull -q --rebase && git push -q && return 0; sleep 10; done
+            git add --sparse data/rodalies || true
+            git commit -q -m "Rodalies $(date -u +%Y-%m-%dT%H:%M)" || true   # si no hi ha res de nou, igualment pugem el que quedi pendent
+            for i in 1 2 3; do
+              git pull -q --rebase && git push -q && return 0
+              git rebase --abort 2>/dev/null || true   # no deixar un rebase a mitges
+              sleep 10
+            done
+            echo "::warning::no s'ha pogut pujar; es reintenta al proper commit"
+            return "${1:-0}"   # a mitja execució no parem de recollir; al final sí que marquem error
           }
           fi=$((SECONDS + 20400))
           n=0
@@ -44,9 +59,11 @@ jobs:
             if [ $((n % 6)) -eq 0 ]; then desar; fi   # commit cada ~30 min
             sleep $((300 - $(date +%s) % 300))         # espera fins al proper múltiple de 5 min
           done
-          desar
-      - name: Tornar-se a llançar
-        if: success() || failure()
+          desar 1
+      - name: Tornar-se a llançar si alguna cosa ha fallat
+        if: failure() || steps.relleu.outcome == 'failure'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run rodalies.yml --ref main --repo ${{ github.repository }}
+        run: |
+          sleep 60   # evita un bucle ràpid si falla de seguida
+          gh workflow run rodalies.yml --ref main --repo ${{ github.repository }}
